@@ -1,0 +1,82 @@
+---
+description: Use vdiff CLI to review code changes when asked to review, verify, or check code quality
+alwaysApply: false
+---
+
+# Code Review with vdiff
+<!-- vdiff-ide-rule -->
+
+When asked to review code, verify changes, or check code quality, use the `vdiff` CLI.
+
+## IMPORTANT: Cost control
+
+NEVER use `--thorough` unless the user explicitly asks for "deep review" or "thorough review".
+Default mode is fast and cheap (~$0.01). Thorough mode uses a stronger model and costs ~20x more.
+
+- Commits: always use default mode
+- PRs: always use default mode unless the user asks for thorough
+- "review my changes" = default mode
+- "deep review" or "thorough review" = thorough mode (only these exact phrases)
+
+## Commands
+
+| Intent | Command |
+|--------|---------|
+| Review unstaged changes | `vdiff analyze --format json --min low` |
+| Review staged changes | `vdiff analyze --staged --format json --min low` |
+| Review all changes | `vdiff analyze --all --format json --min low` |
+| Review last commit | `vdiff analyze --commit HEAD --format json --min low` |
+| Review specific path | `vdiff analyze --path "src/**" --format json --min low` |
+| Deep review (ONLY when explicitly asked) | `vdiff analyze --thorough --format json --min low` |
+
+Always use `--format json` to parse the structured output.
+
+## Output structure
+
+The JSON output contains:
+- **summary**: what changed (files, lines added/removed)
+- **facts**: objective observations from the diff
+- **inferences**: risks with severity/confidence/category/evidence
+- **missingEvidence**: things that can't be confirmed from the diff
+- **checklist**: concrete actions for the developer
+- **reviewFocus**: prioritized files/lines to look at first
+
+## Presenting results
+
+1. Start with the summary
+2. HIGH severity inferences first, then MEDIUM, then LOW
+3. Highlight missing evidence items (blind spots)
+4. End with the checklist as actionable next steps
+5. If no findings, say so clearly
+
+## Saving review decisions
+
+When the user agrees with a finding or says "remember this", "save this rule",
+"don't let this happen again", or similar — save it as a learned rule:
+
+```bash
+# Global rule (applies to all diffs)
+vdiff rule add "description of the rule"
+
+# Scoped rule (only applies when matching files are in the diff)
+vdiff rule add --scope "src/billing/**" "description of the rule"
+```
+
+Examples:
+- `vdiff rule add "API routes must validate request body before processing"`
+- `vdiff rule add --scope "src/billing/**" "Do not import from orders directly, use the event bridge"`
+- `vdiff rule add --scope "src/db/**" "All mutations must call auditLog()"`
+
+When the review finding is about a specific module or directory, always use `--scope`.
+When it's a general principle, omit the scope.
+
+To see existing rules: `vdiff rule list`
+To remove a rule: `vdiff rule remove <number>`
+
+These rules are automatically included in future vdiff analyses.
+
+## Trigger phrases
+
+"review my changes", "review this", "check my code", "what could go wrong",
+"review before commit", "deep review", "thorough review", "review last commit",
+"remember this rule", "save this as a rule", "don't let this happen again"

@@ -1,0 +1,67 @@
+{
+  "name": "@4bk/vdiff",
+  "version": "0.1.8",
+  "description": "VeriDiff - Verification layer for AI-generated code. Verify your diffs.",
+  "type": "module",
+  "main": "dist/index.cjs",
+  "bin": {
+    "vdiff": "./dist/index.cjs"
+  },
+  "files": [
+    "dist/index.cjs",
+    "README.md",
+    "LICENSE",
+    "THIRD-PARTY-LICENSES.md"
+  ],
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "prepublishOnly": "pnpm test && pnpm build",
+    "release:patch": "npm version patch",
+    "release:minor": "npm version minor",
+    "release:major": "npm version major",
+    "publish:npm": "npm publish --access public"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "0.82.0",
+    "@inquirer/prompts": "^8.4.2",
+    "chalk": "5.6.2",
+    "commander": "14.0.3",
+    "openai": "6.33.0",
+    "picomatch": "^4.0.4",
+    "tree-sitter-wasms": "0.1.13",
+    "web-tree-sitter": "0.25.10"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/picomatch": "^4.0.3",
+    "@vitest/coverage-v8": "^4.1.5",
+    "esbuild": "0.28.0",
+    "tsx": "4.19.0",
+    "typescript": "5.7.2",
+    "vite": "^6.0.0",
+    "vitest": "^4.1.5"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "keywords": [
+    "diff",
+    "verification",
+    "ai",
+    "code-review",
+    "cli",
+    "llm"
+  ],
+  "author": "Árvore Sistemas <contato@4bk.com.br>",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/fforbeck/vdiff"
+  },
+  "homepage": "https://vdiff.app",
+  "packageManager": "pnpm@10.14.0+sha512.ad27a79641b49c3e481a16a805baa71817a04bbe06a38d17e60e2eaee83f6a146c6a688125f5792e48dd5ba30e7da52a5cda4c3992b9ccf333f9ce223af84748"
+}

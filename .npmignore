@@ -1,0 +1,9 @@
+docs/
+specs/
+.vdiff/
+.github/
+.cursor/
+graphify-out/
+keys/*-private.pem
+logs/
+*.map

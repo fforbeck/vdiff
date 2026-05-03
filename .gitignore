@@ -1,0 +1,21 @@
+.vdiff/
+.env*
+node_modules/
+dist/
+
+# graphify
+graphify-out/
+
+logs/
+
+# keys
+keys/
+*.key
+*private.pem
+
+# test artifacts
+coverage/
+
+# internal docs
+docs/
+specs/

@@ -1,0 +1,164 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+vi.mock("../config/store.js", () => ({
+  getConfig: vi.fn(() => ({})),
+}));
+
+vi.mock("../config/device.js", () => ({
+  getDeviceId: vi.fn(() => "test-device-id-1234"),
+}));
+
+import { getConfig } from "../config/store.js";
+
+const mockedGetConfig = vi.mocked(getConfig);
+
+describe("hasOptedOut", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    mockedGetConfig.mockReset();
+  });
+
+  async function freshImport() {
+    return await import("./telemetry.js");
+  }
+
+  it("returns false when analytics config is absent", async () => {
+    mockedGetConfig.mockReturnValue({});
+    const { hasOptedOut } = await freshImport();
+    expect(hasOptedOut()).toBe(false);
+  });
+
+  it("returns false when analytics.enabled is true", async () => {
+    mockedGetConfig.mockReturnValue({ analytics: { enabled: true } });
+    const { hasOptedOut } = await freshImport();
+    expect(hasOptedOut()).toBe(false);
+  });
+
+  it("returns true when analytics.enabled is false", async () => {
+    mockedGetConfig.mockReturnValue({ analytics: { enabled: false } });
+    const { hasOptedOut } = await freshImport();
+    expect(hasOptedOut()).toBe(true);
+  });
+
+  it("returns false when analytics.enabled is undefined", async () => {
+    mockedGetConfig.mockReturnValue({ analytics: {} });
+    const { hasOptedOut } = await freshImport();
+    expect(hasOptedOut()).toBe(false);
+  });
+});
+
+describe("recordUsage", () => {
+  beforeEach(() => {
+    mockedGetConfig.mockReset();
+    vi.stubGlobal("fetch", vi.fn());
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("does not send when user has opted out", async () => {
+    mockedGetConfig.mockReturnValue({ analytics: { enabled: false } });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { recordUsage } = await import("./telemetry.js");
+    await recordUsage({ command: "analyze", version: "0.1.0" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("sends when user has not opted out", async () => {
+    mockedGetConfig.mockReturnValue({ analytics: { enabled: true } });
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({ allowed: true, remaining: 6, limit: 7 }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { recordUsage } = await import("./telemetry.js");
+    await recordUsage({ command: "analyze", version: "0.1.0" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const callArgs = fetchMock.mock.calls[0];
+    expect(callArgs[0]).toContain("/api/cli/usage");
+    const sentBody = JSON.parse(callArgs[1].body);
+    expect(sentBody.action).toBe("record");
+    expect(sentBody.deviceId).toBe("test-device-id-1234");
+    expect(sentBody.command).toBe("analyze");
+  });
+
+  it("sends feedback value in request body", async () => {
+    mockedGetConfig.mockReturnValue({});
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({ allowed: true, remaining: 5, limit: 7 }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { recordUsage } = await import("./telemetry.js");
+    await recordUsage({ command: "analyze", version: "0.1.0", feedback: -1 });
+
+    const sentBody = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(sentBody.feedback).toBe(-1);
+  });
+
+  it("sends feedback=1 for thumbs up", async () => {
+    mockedGetConfig.mockReturnValue({});
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({ allowed: true, remaining: 5, limit: 7 }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { recordUsage } = await import("./telemetry.js");
+    await recordUsage({ command: "analyze", version: "0.1.0", feedback: 1 });
+
+    const sentBody = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(sentBody.feedback).toBe(1);
+  });
+
+  it("sends feedback=0 for thumbs down", async () => {
+    mockedGetConfig.mockReturnValue({});
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({ allowed: true, remaining: 5, limit: 7 }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { recordUsage } = await import("./telemetry.js");
+    await recordUsage({ command: "analyze", version: "0.1.0", feedback: 0 });
+
+    const sentBody = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(sentBody.feedback).toBe(0);
+  });
+});
+
+describe("promptFeedback", () => {
+  it("returns -1 when stdout is not a TTY", async () => {
+    const origTTY = process.stdout.isTTY;
+    Object.defineProperty(process.stdout, "isTTY", { value: false, configurable: true });
+    try {
+      const { promptFeedback } = await import("./telemetry.js");
+      const result = await promptFeedback();
+      expect(result).toBe(-1);
+    } finally {
+      Object.defineProperty(process.stdout, "isTTY", { value: origTTY, configurable: true });
+    }
+  });
+
+  it("returns -1 when stdin is not a TTY", async () => {
+    const origTTY = process.stdin.isTTY;
+    Object.defineProperty(process.stdin, "isTTY", { value: false, configurable: true });
+    try {
+      const { promptFeedback } = await import("./telemetry.js");
+      const result = await promptFeedback();
+      expect(result).toBe(-1);
+    } finally {
+      Object.defineProperty(process.stdin, "isTTY", { value: origTTY, configurable: true });
+    }
+  });
+});
