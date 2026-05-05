@@ -1,4 +1,4 @@
-.PHONY: dev link clean release-patch release-minor release-major publish build help
+.PHONY: dev link clean release-patch release-minor release-major pack-dry publish build help
 
 # ── Development ──────────────────────────────────────────────
 
@@ -27,7 +27,10 @@ release-minor: ## Bump minor version (0.1.0 → 0.2.0)
 release-major: ## Bump major version (0.1.0 → 1.0.0)
 	pnpm release:major
 
-publish: build ## Publish bundle to npm (run after release-*)
+pack-dry: ## List files that would go into the npm tarball (no .tgz written)
+	npm pack --dry-run
+
+publish: ## Publish to npm (prepublishOnly runs tests + build)
 	pnpm publish:npm
 
 # ── Utility ──────────────────────────────────────────────────
