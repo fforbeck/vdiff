@@ -24,7 +24,7 @@ import {
   runGraphInit,
 } from "./graph.js";
 import { getGitRepoRoot } from "../util/git.js";
-import { recordUsage } from "../infra/telemetry.js";
+import { recordUsage, resolveUsageSource } from "../infra/telemetry.js";
 
 declare const VDIFF_VERSION: string;
 
@@ -125,7 +125,7 @@ The graph improves analysis; use --skip-graph only as a temporary escape hatch, 
         const root = process.cwd();
         const interactive = !opts.nonInteractive;
 
-        console.log(chalk.bold.cyan("\n  VeriDiff setup\n"));
+        console.log(chalk.bold.cyan("\n  vdiff setup\n"));
 
         const existing = getConfig().llm;
 
@@ -348,6 +348,7 @@ The graph improves analysis; use --skip-graph only as a temporary escape hatch, 
           command: "init",
           version,
           plan: "oss",
+          source: resolveUsageSource(),
           provider,
           model: modelLow,
           flags: [

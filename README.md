@@ -15,6 +15,16 @@ pip install graphifyy
 
 vdiff requires [Graphify](https://graphify.net) (Python 3) to build the dependency graph for your codebase.
 
+### Cursor IDE (optional plugin)
+
+Bundled Cursor plugin directory: **`plugins/cursor/`** — rules, **`/vdiff`** skill, commands, optional **stop-hook** reminder. Local install:
+
+```bash
+ln -sf "$(pwd)/plugins/cursor" ~/.cursor/plugins/local/vdiff
+```
+
+Details: [**plugins/cursor/README.md**](plugins/cursor/README.md). Uses [Cursor Plugins](https://cursor.com/docs/plugins) and [`stop` hooks](https://cursor.com/docs/hooks.md).
+
 ## Quick Start
 
 ```bash
@@ -333,7 +343,7 @@ Use `vdiff -v` to expand all sections with full detail.
 
 ## Analytics
 
-vdiff can send **anonymous** usage to vdiff.app (opt-in by default during `vdiff init` for interactive setup; otherwise off until you enable it). This includes run counts, `command` name (`analyze` after each review, `init` after a successful setup), model/provider, finding counts, quality scores, and optional **feedback** from the “Was this useful?” prompt (`-1` = not asked or skipped, `0` / `1` = down / up). **No** code, diffs, file contents, or API keys are sent.
+vdiff can send **anonymous** usage to vdiff.app (opt-in by default during `vdiff init` for interactive setup; otherwise off until you enable it). This includes run counts, `command` name (`analyze` after each review, `init` after a successful setup), model/provider, finding counts, quality scores, **`source`** (`cli` vs `cursor-plugin`, from `VDIFF_SOURCE` or terminal heuristics—see below), and optional **feedback** from the “Was this useful?” prompt (`-1` = not asked or skipped, including `--no-feedback` / JSON / non-TTY, `0` / `1` = down / up). **No** code, diffs, file contents, or API keys are sent.
 
 The public API applies **per-device** daily and **per-minute** limits (e.g. separate caps for `init` vs `analyze`); see the `web` package `README.md` for current server behavior.
 
@@ -351,6 +361,13 @@ You can also skip the post-analysis feedback prompt:
 vdiff --no-feedback
 ```
 
+Usage events are still sent when analytics are enabled; **`feedback` is `-1`** when the prompt is skipped. To tag runs from Cursor integrations, set:
+
+```bash
+VDIFF_SOURCE=cursor-plugin vdiff --staged --format json --no-feedback
+```
+
+Otherwise vdiff uses **`source: cli`**, or **`cursor-plugin`** when `TERM_PROGRAM` contains `cursor` (override with `VDIFF_SOURCE=cli` if needed).
 ## Local Data
 
 vdiff stores all data locally:

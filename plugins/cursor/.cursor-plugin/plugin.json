@@ -1,0 +1,19 @@
+{
+  "name": "vdiff",
+  "version": "0.1.0",
+  "description": "vdiff — verification for AI-generated diffs: Cursor rules, skill, slash-style commands, and optional stop-hook reminder",
+  "author": {
+    "name": "Árvore Sistemas / 4bk",
+    "email": "contato@4bk.com.br"
+  },
+  "homepage": "https://vdiff.app",
+  "repository": "https://github.com/fforbeck/vdiff",
+  "license": "Apache-2.0",
+  "keywords": [
+    "vdiff",
+    "diff",
+    "code-review",
+    "verification",
+    "llm"
+  ]
+}

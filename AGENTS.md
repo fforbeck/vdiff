@@ -63,3 +63,7 @@ vdiff config list -g
 - **`vdiff reviews --help`**, **`vdiff init --help`** — examples for non-interactive paths.
 
 Install location of this file when installed from npm: **`node_modules/@4bk/vdiff/AGENTS.md`**.
+
+## Cursor IDE plugin (optional)
+
+A bundled **[Cursor plugin](https://cursor.com/docs/plugins)** (rules, **`/vdiff`** skill, commands, optional `stop` hook) lives in this repo at **`plugins/cursor/`**. See **[plugins/cursor/README.md](./plugins/cursor/README.md)** for local install (`~/.cursor/plugins/local/…`) and hook behavior.

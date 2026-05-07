@@ -1,6 +1,8 @@
 /**
- * POSTs to the VDIFF API when the user has not opted out of analytics
- * (`analytics.enabled !== false`). Includes the post-analyze feedback prompt.
+ * POSTs to the vdiff API when the user has not opted out of analytics
+ * (`analytics.enabled !== false`). The CLI may prompt for optional feedback afterward;
+ * that prompt is suppressed with `--no-feedback` / CI / JSON format, while usage events
+ * still send with `feedback: -1` when the prompt did not collect an answer.
  */
 
 import chalk from "chalk";
@@ -12,10 +14,15 @@ declare const VDIFF_API_BASE_URL: string;
 
 export type Feedback = 1 | 0 | -1;
 
+/** Where the invocation was triggered from (analytics only). */
+export type UsageExecutionSource = "cli" | "cursor-plugin";
+
 /** Payload for POST /api/cli/usage (command runs, init, etc.). */
 export interface UsageRecordMeta {
   command: string;
   version: string;
+  /** How vdiff was started: CLI vs Cursor integrations. Omit on older payloads. */
+  source?: UsageExecutionSource;
   plan?: string;
   feedback?: Feedback;
   durationMs?: number;
@@ -72,6 +79,23 @@ export function isNonInteractiveEnv(): boolean {
   }
   const v = process.env.VDIFF_NON_INTERACTIVE;
   return v === "1" || v === "true";
+}
+
+/**
+ * Classifies the telemetry `source` field. Prefer setting **`VDIFF_SOURCE=cursor-plugin`**
+ * when invoking vdiff from Cursor slash commands/skills/scripts so attribution is accurate.
+ * If unset, we treat Cursor’s integrated terminal as plugin-sourced when `TERM_PROGRAM`
+ * mentions “cursor” (best-effort; override with explicit `VDIFF_SOURCE=cli`).
+ */
+export function resolveUsageSource(): UsageExecutionSource {
+  const explicit = process.env.VDIFF_SOURCE?.trim().toLowerCase();
+  if (explicit === "cursor-plugin" || explicit === "cursor") return "cursor-plugin";
+  if (explicit === "cli") return "cli";
+
+  const term = process.env.TERM_PROGRAM?.toLowerCase() ?? "";
+  if (term.includes("cursor")) return "cursor-plugin";
+
+  return "cli";
 }
 
 export async function recordUsage(meta: UsageRecordMeta): Promise<void> {

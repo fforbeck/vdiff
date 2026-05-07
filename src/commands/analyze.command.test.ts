@@ -33,6 +33,7 @@ vi.mock("../config/policy.js", () => ({ loadReviewPolicy: h.loadReviewPolicy }))
 vi.mock("../infra/telemetry.js", () => ({
   recordUsage: h.recordUsage,
   promptFeedback: h.promptFeedback,
+  resolveUsageSource: () => "cli" as const,
 }));
 
 import { analyzeCommand } from "./analyze.js";
@@ -146,6 +147,9 @@ describe("analyzeCommand", () => {
     expect(h.formatOutput).toHaveBeenCalled();
     expect(log).toHaveBeenCalledWith("FORMATTED");
     expect(h.saveResult).toHaveBeenCalled();
+    expect(h.recordUsage).toHaveBeenCalledWith(
+      expect.objectContaining({ command: "analyze", cached: false, feedback: -1 }),
+    );
     log.mockRestore();
   });
 
@@ -173,6 +177,13 @@ describe("analyzeCommand", () => {
     expect(h.analyze).not.toHaveBeenCalled();
     expect(h.formatOutput).toHaveBeenCalled();
     expect(log.mock.calls.some((c) => String(c[0]).includes("cached"))).toBe(true);
+    expect(h.recordUsage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        command: "analyze",
+        cached: true,
+        feedback: -1,
+      }),
+    );
     log.mockRestore();
   });
 
@@ -186,6 +197,140 @@ describe("analyzeCommand", () => {
 
     expect(process.exitCode).toBe(1);
     log.mockRestore();
+  });
+
+  it("leaves exitCode 0 when verdict is ready", async () => {
+    h.analyze.mockResolvedValue(
+      baseAnalysis({ verdict: { mergeReady: "ready", riskScore: 5, keyRisks: [], cautionReasons: [], actions: [] } })
+    );
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    await analyzeCommand({ ...defaultOpts, format: "json" });
+
+    expect(process.exitCode).toBe(0);
+    log.mockRestore();
+  });
+
+  it("leaves exitCode 0 when verdict is caution without --strict", async () => {
+    h.analyze.mockResolvedValue(
+      baseAnalysis({
+        verdict: { mergeReady: "caution", riskScore: 6, keyRisks: [], cautionReasons: ["review"], actions: [] },
+      })
+    );
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    await analyzeCommand({ ...defaultOpts, format: "json", strict: false });
+
+    expect(process.exitCode).toBe(0);
+    log.mockRestore();
+  });
+
+  it("sets exitCode 1 when verdict is caution with --strict", async () => {
+    h.analyze.mockResolvedValue(
+      baseAnalysis({
+        verdict: { mergeReady: "caution", riskScore: 6, keyRisks: [], cautionReasons: ["review"], actions: [] },
+      })
+    );
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    await analyzeCommand({ ...defaultOpts, format: "json", strict: true });
+
+    expect(process.exitCode).toBe(1);
+    log.mockRestore();
+  });
+
+  it("cached replay sets exitCode 1 for not_ready", async () => {
+    const cached = {
+      ...baseAnalysis({ verdict: { mergeReady: "not_ready", riskScore: 10, keyRisks: ["x"], cautionReasons: [], actions: [] } }),
+      runMeta: {
+        specPaths: undefined,
+        graphPath: undefined,
+        thinkingLevel: "low" as const,
+        includeContext: false,
+      },
+    };
+    h.findResultByDiffHash.mockReturnValue({
+      timestamp: new Date().toISOString(),
+      filename: "x.json",
+      result: cached,
+    });
+
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    await analyzeCommand({ ...defaultOpts, format: "json" });
+
+    expect(h.analyze).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(1);
+    log.mockRestore();
+  });
+
+  it("cached replay leaves exitCode 0 for caution without --strict", async () => {
+    const cached = {
+      ...baseAnalysis({
+        verdict: { mergeReady: "caution", riskScore: 4, keyRisks: [], cautionReasons: [], actions: [] },
+      }),
+      runMeta: {
+        specPaths: undefined,
+        graphPath: undefined,
+        thinkingLevel: "low" as const,
+        includeContext: false,
+      },
+    };
+    h.findResultByDiffHash.mockReturnValue({
+      timestamp: new Date().toISOString(),
+      filename: "x.json",
+      result: cached,
+    });
+
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    await analyzeCommand({ ...defaultOpts, format: "json" });
+
+    expect(process.exitCode).toBe(0);
+    log.mockRestore();
+  });
+
+  it("cached replay sets exitCode 1 for caution with --strict", async () => {
+    const cached = {
+      ...baseAnalysis({
+        verdict: { mergeReady: "caution", riskScore: 4, keyRisks: [], cautionReasons: [], actions: [] },
+      }),
+      runMeta: {
+        specPaths: undefined,
+        graphPath: undefined,
+        thinkingLevel: "low" as const,
+        includeContext: false,
+      },
+    };
+    h.findResultByDiffHash.mockReturnValue({
+      timestamp: new Date().toISOString(),
+      filename: "x.json",
+      result: cached,
+    });
+
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    await analyzeCommand({ ...defaultOpts, format: "json", strict: true });
+
+    expect(process.exitCode).toBe(1);
+    log.mockRestore();
+  });
+
+  it("--dry-run leaves exitCode 0 when API key is configured", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    await analyzeCommand({ ...defaultOpts, format: "json", dryRun: true });
+
+    expect(process.exitCode).toBe(0);
+    log.mockRestore();
+  });
+
+  it("leaves exitCode 0 when diff is empty", async () => {
+    h.getDiff.mockResolvedValue({ diff: "", resolvedMode: "staged" });
+
+    await analyzeCommand({ ...defaultOpts, format: "json", staged: true });
+
+    expect(process.exitCode).toBe(0);
   });
 
   it("applies filterDiffByPath before empty check", async () => {

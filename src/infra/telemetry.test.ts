@@ -135,6 +135,26 @@ describe("recordUsage", () => {
     const sentBody = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(sentBody.feedback).toBe(0);
   });
+
+  it("sends source when provided", async () => {
+    mockedGetConfig.mockReturnValue({});
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({ allowed: true, remaining: 5, limit: 7 }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { recordUsage } = await import("./telemetry.js");
+    await recordUsage({
+      command: "analyze",
+      version: "0.1.0",
+      source: "cursor-plugin",
+    });
+
+    const sentBody = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(sentBody.source).toBe("cursor-plugin");
+  });
 });
 
 describe("isNonInteractiveEnv", () => {
@@ -159,6 +179,45 @@ describe("isNonInteractiveEnv", () => {
     process.env.VDIFF_NON_INTERACTIVE = "1";
     const { isNonInteractiveEnv } = await import("./telemetry.js");
     expect(isNonInteractiveEnv()).toBe(true);
+  });
+});
+
+describe("resolveUsageSource", () => {
+  beforeEach(() => {
+    delete process.env.VDIFF_SOURCE;
+    delete process.env.TERM_PROGRAM;
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    delete process.env.VDIFF_SOURCE;
+    delete process.env.TERM_PROGRAM;
+    vi.resetModules();
+  });
+
+  it("returns cli by default", async () => {
+    const { resolveUsageSource } = await import("./telemetry.js");
+    expect(resolveUsageSource()).toBe("cli");
+  });
+
+  it("returns cursor-plugin when VDIFF_SOURCE is cursor-plugin", async () => {
+    process.env.VDIFF_SOURCE = "cursor-plugin";
+    const { resolveUsageSource } = await import("./telemetry.js");
+    expect(resolveUsageSource()).toBe("cursor-plugin");
+  });
+
+  it("respects VDIFF_SOURCE=cli over TERM_PROGRAM", async () => {
+    process.env.VDIFF_SOURCE = "cli";
+    process.env.TERM_PROGRAM = "cursor";
+    const { resolveUsageSource } = await import("./telemetry.js");
+    expect(resolveUsageSource()).toBe("cli");
+  });
+
+  it("infers cursor-plugin from TERM_PROGRAM when unset", async () => {
+    delete process.env.VDIFF_SOURCE;
+    process.env.TERM_PROGRAM = "Cursor.app";
+    const { resolveUsageSource } = await import("./telemetry.js");
+    expect(resolveUsageSource()).toBe("cursor-plugin");
   });
 });
 

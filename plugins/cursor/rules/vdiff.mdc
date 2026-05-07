@@ -1,0 +1,20 @@
+---
+description: >-
+  Steers the agent toward vdiff after edits: verify git diffs are merge-safe
+  before commit, use non-interactive CLI flags and JSON so automation never
+  blocks on menus, and strengthen reviews when a knowledge graph exists.
+alwaysApply: true
+---
+
+# vdiff
+
+When you finish a coding task that changes source files, **prefer verifying the diff** with the `vdiff` CLI (install: `npm i -g @4bk/vdiff`). See `cli/AGENTS.md` in this repo or `AGENTS.md` in the npm package.
+
+**Automation defaults**
+
+- `vdiff --staged --format json --no-feedback` (or `CI=1` / `VDIFF_NON_INTERACTIVE=1` to skip the feedback prompt)
+- Piped diff: `git diff … | vdiff --stdin --format json --no-feedback`
+- Preview cost/plan: `vdiff --dry-run --format json`
+- **Do not** use bare `vdiff reviews` in scripts — use `vdiff reviews list` and `vdiff reviews show <index>`
+
+**Knowledge graph:** stronger analysis with `graphify-out/graph.json`; run `vdiff graph init` when Graphify is available.

@@ -1,7 +1,7 @@
 {
   "name": "@4bk/vdiff",
   "version": "0.1.9",
-  "description": "VeriDiff - Verification layer for AI-generated code. Verify your diffs.",
+  "description": "vdiff — verification layer for AI-generated code. Verify your diffs.",
   "type": "module",
   "main": "dist/index.cjs",
   "bin": {

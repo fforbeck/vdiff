@@ -12,9 +12,9 @@ import { formatOutput } from "../output/formatter.js";
 import { getConfig } from "../config/store.js";
 import type { LLMProvider } from "../llm/types.js";
 import { getDefaultModel, getHighModel } from "../llm/models.js";
-import { recordUsage, promptFeedback } from "../infra/telemetry.js";
+import { recordUsage, promptFeedback, resolveUsageSource } from "../infra/telemetry.js";
 import type { AnalyzeOptions } from "./types.js";
-import type { RunMeta, FindingCaps } from "../output/types/result.js";
+import type { AnalysisResult, RunMeta, FindingCaps } from "../output/types/result.js";
 import { DEFAULT_FINDING_CAPS } from "../output/types/result.js";
 import { saveResult, findResultByDiffHash } from "../reviews/results.js";
 import { hashDiff } from "../reviews/store.js";
@@ -34,7 +34,7 @@ function printLicenseFooter(format: AnalyzeOptions["format"]): void {
   );
 }
 
-function detectPrimaryLanguage(result: import("../output/types.js").AnalysisResult): string | undefined {
+function detectPrimaryLanguage(result: AnalysisResult): string | undefined {
   const exts: Record<string, number> = {};
   for (const fact of result.facts ?? []) {
     const ext = fact.file?.split(".").pop();
@@ -133,7 +133,7 @@ function dryRunEmit(
       lines.push("- skipped (`--no-graph`)");
     } else if ("error" in params.graph) {
       lines.push(`- error: ${params.graph.error}`);
-    } else {
+    } else if ("resolved" in params.graph) {
       lines.push(`- ${params.graph.exists ? "found" : "missing"} → \`${params.graph.resolved}\``);
     }
     console.log(lines.join("\n"));
@@ -152,7 +152,7 @@ function dryRunEmit(
     console.log(chalk.dim("  Graph"), "skipped (--no-graph)");
   } else if ("error" in params.graph) {
     console.log(chalk.yellow("  Graph"), params.graph.error);
-  } else {
+  } else if ("resolved" in params.graph) {
     console.log(
       chalk.dim("  Graph"),
       params.graph.exists ? chalk.green("found") : chalk.yellow("missing"),
@@ -166,6 +166,82 @@ function dryRunEmit(
   } else {
     console.log();
   }
+}
+
+function buildAnalyzeFlags(options: AnalyzeOptions): string {
+  return [
+    options.spec?.length ? "--spec" : "",
+    options.graph ? "--graph" : "",
+    options.verify ? "--verify" : "",
+    options.strict ? "--strict" : "",
+    options.files ? "--files" : "",
+    options.fresh ? "--fresh" : "",
+    options.base ? "--base" : "",
+    options.commit ? "--commit" : "",
+    options.feedback === false ? "--no-feedback" : "",
+  ]
+    .filter(Boolean)
+    .join(",");
+}
+
+async function finishAnalyzeUsageAndFooter(
+  options: AnalyzeOptions & { stdinData?: string },
+  result: AnalysisResult,
+  diffContent: string,
+  elapsed: number,
+  config: ReturnType<typeof getConfig>,
+  cached: boolean,
+): Promise<void> {
+  const showFeedback =
+    options.feedback !== false && options.format === "pretty" && !options.stdinData;
+  const feedback = showFeedback ? await promptFeedback() : (-1 as const);
+
+  if (options.format === "pretty" && result.inferences.length > 0) {
+    console.error(chalk.dim(`  Tip: suppress known findings with: vdiff rule add "your rule here"\n`));
+  }
+
+  recordUsage({
+    command: "analyze",
+    version: typeof VDIFF_VERSION !== "undefined" ? VDIFF_VERSION : "0.0.0-dev",
+    plan: "oss",
+    source: resolveUsageSource(),
+    feedback,
+    durationMs: elapsed,
+    diffLineCount: diffContent.split("\n").length,
+    fileCount: result.summary?.filesChanged,
+    language: detectPrimaryLanguage(result),
+    provider: config.llm?.provider,
+    model: result.tokenUsage?.model ?? config.llm?.model,
+    thinkingLevel: options.thinkingLevel,
+    findingsHigh: result.inferences.filter((i) => i.severity === "high").length,
+    findingsMedium: result.inferences.filter((i) => i.severity === "medium").length,
+    findingsLow: result.inferences.filter((i) => i.severity === "low").length,
+    verdict: result.verdict?.mergeReady,
+    cached,
+    flags: buildAnalyzeFlags(options) || undefined,
+    exitCode: Number(process.exitCode ?? 0),
+    tokensIn: result.tokenUsage?.promptTokens,
+    tokensOut: result.tokenUsage?.completionTokens,
+    estimatedCostUsd: result.tokenUsage?.estimatedCost,
+    qualitySignal: result.structuralMetrics?.qualitySignal,
+    qualityMod: result.structuralMetrics?.modularity?.score,
+    qualityAcy: result.structuralMetrics?.acyclicity?.score,
+    qualityDep: result.structuralMetrics?.depth?.score,
+    qualityEq: result.structuralMetrics?.equality?.score,
+    contextUsage: result.contextBudget?.budgetTokens
+      ? result.contextBudget.usedTokens / result.contextBudget.budgetTokens
+      : undefined,
+    verdictRisk: result.verdict?.riskScore,
+    impactLevel: result.graphContext ? computeImpactLevel(result.graphContext) : undefined,
+    graphFiles: result.structuralMetrics?.graph?.files,
+    graphDeps: result.structuralMetrics?.graph?.dependencies,
+    graphCommunities: result.structuralMetrics?.graph?.communities,
+    communitiesCrossed: result.graphContext?.communitiesCrossed,
+    godNodesAffected: result.graphContext?.godNodesAffected,
+    totalDependents: result.graphContext?.totalDependents,
+  }).catch(() => {});
+
+  printLicenseFooter(options.format);
 }
 
 export async function analyzeCommand(options: AnalyzeOptions & { stdinData?: string }): Promise<void> {
@@ -292,7 +368,14 @@ export async function analyzeCommand(options: AnalyzeOptions & { stdinData?: str
         process.exitCode = 1;
       }
     }
-    printLicenseFooter(options.format);
+    await finishAnalyzeUsageAndFooter(
+      options,
+      cached.result,
+      diffContent,
+      Date.now() - startTime,
+      config,
+      true,
+    );
     return;
   }
 
@@ -360,70 +443,7 @@ export async function analyzeCommand(options: AnalyzeOptions & { stdinData?: str
 
   saveResult(result, config.review?.historyLimit);
 
-  const showFeedback =
-    options.feedback !== false &&
-    options.format === "pretty" &&
-    !options.stdinData;
-  const feedback = showFeedback ? await promptFeedback() : (-1 as const);
-
-  if (options.format === "pretty" && result.inferences.length > 0) {
-    console.error(chalk.dim(`  Tip: suppress known findings with: vdiff rule add "your rule here"\n`));
-  }
-
-  const flags = [
-    options.spec?.length ? "--spec" : "",
-    options.graph ? "--graph" : "",
-    options.verify ? "--verify" : "",
-    options.strict ? "--strict" : "",
-    options.files ? "--files" : "",
-    options.fresh ? "--fresh" : "",
-    options.base ? "--base" : "",
-    options.commit ? "--commit" : "",
-  ].filter(Boolean).join(",");
-
-  recordUsage({
-    command: "analyze",
-    version: typeof VDIFF_VERSION !== "undefined" ? VDIFF_VERSION : "0.0.0-dev",
-    plan: "oss",
-    feedback,
-    durationMs: elapsed,
-    diffLineCount: diffContent.split("\n").length,
-    fileCount: result.summary?.filesChanged,
-    language: detectPrimaryLanguage(result),
-    provider: config.llm?.provider,
-    model: result.tokenUsage?.model ?? config.llm?.model,
-    thinkingLevel: options.thinkingLevel,
-    findingsHigh: result.inferences.filter((i) => i.severity === "high").length,
-    findingsMedium: result.inferences.filter((i) => i.severity === "medium").length,
-    findingsLow: result.inferences.filter((i) => i.severity === "low").length,
-    verdict: result.verdict?.mergeReady,
-    cached: false,
-    flags: flags || undefined,
-    exitCode: Number(process.exitCode ?? 0),
-    tokensIn: result.tokenUsage?.promptTokens,
-    tokensOut: result.tokenUsage?.completionTokens,
-    estimatedCostUsd: result.tokenUsage?.estimatedCost,
-    qualitySignal: result.structuralMetrics?.qualitySignal,
-    qualityMod: result.structuralMetrics?.modularity?.score,
-    qualityAcy: result.structuralMetrics?.acyclicity?.score,
-    qualityDep: result.structuralMetrics?.depth?.score,
-    qualityEq: result.structuralMetrics?.equality?.score,
-    contextUsage: result.contextBudget?.budgetTokens
-      ? result.contextBudget.usedTokens / result.contextBudget.budgetTokens
-      : undefined,
-    verdictRisk: result.verdict?.riskScore,
-    impactLevel: result.graphContext
-      ? computeImpactLevel(result.graphContext)
-      : undefined,
-    graphFiles: result.structuralMetrics?.graph?.files,
-    graphDeps: result.structuralMetrics?.graph?.dependencies,
-    graphCommunities: result.structuralMetrics?.graph?.communities,
-    communitiesCrossed: result.graphContext?.communitiesCrossed,
-    godNodesAffected: result.graphContext?.godNodesAffected,
-    totalDependents: result.graphContext?.totalDependents,
-  }).catch(() => {});
-
-  printLicenseFooter(options.format);
+  await finishAnalyzeUsageAndFooter(options, result, diffContent, elapsed, config, false);
 }
 
 export function cachedOptionsMatch(
