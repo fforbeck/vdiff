@@ -10,6 +10,7 @@
   "files": [
     "dist/index.cjs",
     "README.md",
+    "AGENTS.md",
     "LICENSE",
     "THIRD-PARTY-LICENSES"
   ],

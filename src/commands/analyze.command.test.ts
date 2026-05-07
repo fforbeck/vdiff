@@ -105,6 +105,38 @@ describe("analyzeCommand", () => {
     log.mockRestore();
   });
 
+  it("--dry-run prints JSON and skips analyze without an API key", async () => {
+    h.getConfig.mockReturnValue({ llm: { provider: "anthropic" } });
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    await analyzeCommand({
+      ...defaultOpts,
+      format: "json",
+      dryRun: true,
+    });
+
+    expect(h.analyze).not.toHaveBeenCalled();
+    const payload = JSON.parse(String(log.mock.calls[0]?.[0]));
+    expect(payload.dryRun).toBe(true);
+    expect(payload.diffMode).toBe("unstaged");
+    log.mockRestore();
+  });
+
+  it("--dry-run does not persist results or call analyze when key configured", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    await analyzeCommand({
+      ...defaultOpts,
+      format: "json",
+      dryRun: true,
+    });
+
+    expect(h.analyze).not.toHaveBeenCalled();
+    expect(h.saveResult).not.toHaveBeenCalled();
+    expect(JSON.parse(String(log.mock.calls[0]?.[0])).wouldCallLlm).toBe(true);
+    log.mockRestore();
+  });
+
   it("runs analyze, logs formatted output, and saves result", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
 

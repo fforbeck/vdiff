@@ -1,13 +1,17 @@
 declare const VDIFF_VERSION: string;
 
 import chalk from "chalk";
+import { existsSync } from "fs";
 import { execFile } from "child_process";
 import { promisify } from "util";
-import { getDiff, assertSafeRef } from "../parsers/diff.js";
+import { getDiff, assertSafeRef, parseDiffStats } from "../parsers/diff.js";
+import { resolveGraphPath } from "../parsers/graph.js";
 import { filterDiffByPath } from "../parsers/context.js";
 import { analyze } from "../analyzers/core.js";
 import { formatOutput } from "../output/formatter.js";
 import { getConfig } from "../config/store.js";
+import type { LLMProvider } from "../llm/types.js";
+import { getDefaultModel, getHighModel } from "../llm/models.js";
 import { recordUsage, promptFeedback } from "../infra/telemetry.js";
 import type { AnalyzeOptions } from "./types.js";
 import type { RunMeta, FindingCaps } from "../output/types/result.js";
@@ -58,16 +62,6 @@ async function getHeadRef(): Promise<string | undefined> {
   }
 }
 
-async function getBranchName(): Promise<string | undefined> {
-  try {
-    const { stdout } = await execFileAsync("git", ["rev-parse", "--abbrev-ref", "HEAD"]);
-    const name = stdout.trim();
-    return name && name !== "HEAD" ? name : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 async function getMergeBaseShort(base: string): Promise<string | undefined> {
   assertSafeRef(base);
   try {
@@ -75,6 +69,102 @@ async function getMergeBaseShort(base: string): Promise<string | undefined> {
     return stdout.trim() || undefined;
   } catch {
     return undefined;
+  }
+}
+
+function dryRunEmit(
+  options: AnalyzeOptions & { stdinData?: string },
+  params: {
+    diffMode: RunMeta["diffMode"];
+    diffHash: string;
+    stats: ReturnType<typeof parseDiffStats>;
+    wouldUseCache: boolean;
+    graph:
+      | { skipped: true }
+      | { resolved: string; relative: string; exists: boolean }
+      | { error: string };
+    provider: LLMProvider;
+    modelId: string;
+  },
+): void {
+  const hasKey = !!(getConfig().llm?.apiKey ?? "");
+  const base = {
+    dryRun: true,
+    diffMode: params.diffMode,
+    diffHash: params.diffHash,
+    stats: params.stats,
+    thinkingLevel: options.thinkingLevel ?? "low",
+    includesFullFiles: !!options.files,
+    verifyPass: !!options.verify,
+    specPaths: options.spec ?? [],
+    graph: params.graph,
+    wouldUseCachedResult: params.wouldUseCache,
+    configuredApiKey: hasKey,
+    wouldCallLlm: hasKey && !params.wouldUseCache,
+    provider: params.provider,
+    model: params.modelId,
+    formatRequested: options.format,
+  };
+
+  if (options.format === "json") {
+    console.log(JSON.stringify(base, null, 2));
+    return;
+  }
+
+  if (options.format === "markdown") {
+    const lines = [
+      "## vdiff dry-run",
+      "",
+      `- **diff mode:** ${params.diffMode}`,
+      `- **files:** ${params.stats.filesChanged} (+${params.stats.linesAdded} / -${params.stats.linesRemoved})`,
+      `- **thinking level:** ${options.thinkingLevel ?? "low"}`,
+      `- **model:** ${params.modelId}`,
+      `- **provider:** ${params.provider}`,
+      `- **full files:** ${options.files ? "yes" : "no"}`,
+      `- **verify pass:** ${options.verify ? "yes" : "no"}`,
+      `- **spec paths:** ${(options.spec ?? []).join(", ") || "(none)"}`,
+      `- **cached replay:** ${params.wouldUseCache ? "yes (no LLM)" : "no"}`,
+      `- **API key:** ${hasKey ? "configured" : "missing (set before real run)"}`,
+      `- **would invoke LLM:** ${base.wouldCallLlm ? "yes" : "no"}`,
+      "",
+      "### Knowledge graph",
+    ];
+    if ("skipped" in params.graph && params.graph.skipped) {
+      lines.push("- skipped (`--no-graph`)");
+    } else if ("error" in params.graph) {
+      lines.push(`- error: ${params.graph.error}`);
+    } else {
+      lines.push(`- ${params.graph.exists ? "found" : "missing"} → \`${params.graph.resolved}\``);
+    }
+    console.log(lines.join("\n"));
+    return;
+  }
+
+  console.log(chalk.bold("  Dry-run — no LLM calls\n"));
+  console.log(chalk.dim("  Diff mode"), params.diffMode);
+  console.log(
+    chalk.dim("  Stats"),
+    `${params.stats.filesChanged} files (+${params.stats.linesAdded} / -${params.stats.linesRemoved})`,
+  );
+  console.log(chalk.dim("  Thinking level"), options.thinkingLevel ?? "low");
+  console.log(chalk.dim("  Model"), params.modelId, chalk.dim(`(${params.provider})`));
+  if ("skipped" in params.graph && params.graph.skipped) {
+    console.log(chalk.dim("  Graph"), "skipped (--no-graph)");
+  } else if ("error" in params.graph) {
+    console.log(chalk.yellow("  Graph"), params.graph.error);
+  } else {
+    console.log(
+      chalk.dim("  Graph"),
+      params.graph.exists ? chalk.green("found") : chalk.yellow("missing"),
+      chalk.dim(params.graph.resolved),
+    );
+  }
+  console.log(chalk.dim("  Would replay cache"), params.wouldUseCache ? chalk.green("yes") : "no");
+  console.log(chalk.dim("  Would call LLM"), base.wouldCallLlm ? chalk.cyan("yes") : chalk.dim("no"));
+  if (!hasKey) {
+    console.log(chalk.yellow("\n  No API key — configure with vdiff config set --global llm.apiKey …\n"));
+  } else {
+    console.log();
   }
 }
 
@@ -89,20 +179,6 @@ export async function analyzeCommand(options: AnalyzeOptions & { stdinData?: str
     medium: resolveCap(policy.caps?.medium, config.analysis?.maxFindings?.medium, DEFAULT_FINDING_CAPS.medium),
     low: resolveCap(policy.caps?.low, config.analysis?.maxFindings?.low, DEFAULT_FINDING_CAPS.low),
   };
-
-  if (!config.llm?.apiKey) {
-    console.error("Error: No LLM API key configured.\n");
-    console.error("Get started:");
-    console.error("  vdiff config set --global llm.provider anthropic   # or openai");
-    console.error("  vdiff config set --global llm.apiKey <your-key>");
-    console.error("\nThen run:");
-    console.error("  vdiff              # analyze changes (staged if any, else unstaged)");
-    console.error("  vdiff --staged     # force staged changes only");
-    console.error("  vdiff -f           # include full source files for accuracy");
-    console.error("  vdiff --thinking-level high  # deep analysis (better model + files)");
-    console.error("  vdiff -s spec.md   # verify changes against a spec/PRD");
-    process.exit(1);
-  }
 
   let diffContent: string;
   let resolvedMode: RunMeta["diffMode"] = "unstaged";
@@ -142,8 +218,63 @@ export async function analyzeCommand(options: AnalyzeOptions & { stdinData?: str
   }
 
   const diffHashValue = hashDiff(diffContent);
+  const stats = parseDiffStats(diffContent);
+
+  const provider = (config.llm?.provider ?? "anthropic") as LLMProvider;
+  const modelId =
+    options.thinkingLevel === "high"
+      ? (config.llm?.highModel ?? getHighModel(provider))
+      : (config.llm?.model ?? getDefaultModel(provider));
+
+  let graphBlock:
+    | { skipped: true }
+    | { resolved: string; relative: string; exists: boolean }
+    | { error: string };
+  if (options.noGraph) {
+    graphBlock = { skipped: true };
+  } else {
+    try {
+      const resolved = resolveGraphPath(config, options.graph);
+      const relative = options.graph ?? config.analysis?.graphPath ?? "graphify-out/graph.json";
+      graphBlock = { resolved, relative, exists: existsSync(resolved) };
+    } catch (e) {
+      graphBlock = { error: (e as Error).message };
+    }
+  }
 
   const cached = findResultByDiffHash(diffHashValue);
+  const wouldUseCache =
+    !!(cached && !options.fresh && cachedOptionsMatch(cached.result, options, cached.timestamp));
+
+  if (options.dryRun) {
+    dryRunEmit(options, {
+      diffMode: resolvedMode,
+      diffHash: diffHashValue,
+      stats,
+      wouldUseCache,
+      graph: graphBlock,
+      provider,
+      modelId,
+    });
+    return;
+  }
+
+  if (!config.llm?.apiKey) {
+    console.error("Error: No LLM API key configured.\n");
+    console.error("Get started:");
+    console.error("  vdiff config set --global llm.provider anthropic   # or openai");
+    console.error("  vdiff config set --global llm.apiKey <your-key>");
+    console.error("\nThen run:");
+    console.error("  vdiff              # analyze changes (staged if any, else unstaged)");
+    console.error("  vdiff --staged     # force staged changes only");
+    console.error("  vdiff -f           # include full source files for accuracy");
+    console.error("  vdiff --thinking-level high  # deep analysis (better model + files)");
+    console.error("  vdiff -s spec.md   # verify changes against a spec/PRD");
+    console.error("  Tip: Preview without LLM:");
+    console.error("  vdiff --dry-run");
+    process.exit(1);
+  }
+
   if (cached && !options.fresh && cachedOptionsMatch(cached.result, options, cached.timestamp)) {
     const output = formatOutput(cached.result, {
       format: options.format,

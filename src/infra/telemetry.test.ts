@@ -137,7 +137,38 @@ describe("recordUsage", () => {
   });
 });
 
+describe("isNonInteractiveEnv", () => {
+  afterEach(() => {
+    delete process.env.CI;
+    delete process.env.VDIFF_NON_INTERACTIVE;
+    vi.resetModules();
+  });
+
+  it("returns true when CI is set to a truthy conventional value", async () => {
+    process.env.CI = "true";
+    const { isNonInteractiveEnv } = await import("./telemetry.js");
+    expect(isNonInteractiveEnv()).toBe(true);
+  });
+
+  it("returns false when CI is unset", async () => {
+    const { isNonInteractiveEnv } = await import("./telemetry.js");
+    expect(isNonInteractiveEnv()).toBe(false);
+  });
+
+  it("returns true when VDIFF_NON_INTERACTIVE is 1", async () => {
+    process.env.VDIFF_NON_INTERACTIVE = "1";
+    const { isNonInteractiveEnv } = await import("./telemetry.js");
+    expect(isNonInteractiveEnv()).toBe(true);
+  });
+});
+
 describe("promptFeedback", () => {
+  afterEach(() => {
+    delete process.env.CI;
+    delete process.env.VDIFF_NON_INTERACTIVE;
+    vi.resetModules();
+  });
+
   it("returns -1 when stdout is not a TTY", async () => {
     const origTTY = process.stdout.isTTY;
     Object.defineProperty(process.stdout, "isTTY", { value: false, configurable: true });
@@ -147,6 +178,23 @@ describe("promptFeedback", () => {
       expect(result).toBe(-1);
     } finally {
       Object.defineProperty(process.stdout, "isTTY", { value: origTTY, configurable: true });
+    }
+  });
+
+  it("returns -1 when CI is enabled even if stdin/stdout appear as TTY", async () => {
+    process.env.CI = "true";
+    const outOrig = process.stdout.isTTY;
+    const inOrig = process.stdin.isTTY;
+    Object.defineProperty(process.stdout, "isTTY", { value: true, configurable: true });
+    Object.defineProperty(process.stdin, "isTTY", { value: true, configurable: true });
+    try {
+      const { promptFeedback } = await import("./telemetry.js");
+      const result = await promptFeedback();
+      expect(result).toBe(-1);
+    } finally {
+      Object.defineProperty(process.stdout, "isTTY", { value: outOrig, configurable: true });
+      Object.defineProperty(process.stdin, "isTTY", { value: inOrig, configurable: true });
+      delete process.env.CI;
     }
   });
 

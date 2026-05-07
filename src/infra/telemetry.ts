@@ -64,6 +64,16 @@ export function hasOptedOut(): boolean {
   return config.analytics?.enabled === false;
 }
 
+/** CI or VDIFF_NON_INTERACTIVE=1 — skip stdin prompts (e.g. post-run feedback). */
+export function isNonInteractiveEnv(): boolean {
+  const ci = process.env.CI;
+  if (ci !== undefined && ci !== "" && ci !== "0" && String(ci).toLowerCase() !== "false") {
+    return true;
+  }
+  const v = process.env.VDIFF_NON_INTERACTIVE;
+  return v === "1" || v === "true";
+}
+
 export async function recordUsage(meta: UsageRecordMeta): Promise<void> {
   if (hasOptedOut()) return;
   const deviceId = getDeviceId();
@@ -85,6 +95,7 @@ export async function recordUsage(meta: UsageRecordMeta): Promise<void> {
 
 /** Interactive thumbs up/down after an analysis (TTY only). */
 export async function promptFeedback(): Promise<Feedback> {
+  if (isNonInteractiveEnv()) return -1;
   if (!process.stdout.isTTY || !process.stdin.isTTY) return -1;
 
   return new Promise((resolve) => {

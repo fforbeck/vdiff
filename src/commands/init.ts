@@ -98,11 +98,26 @@ function saveGlobalLlm(
 export const initCommand = new Command("init")
   .description("Interactive setup: LLM, IDE rules, knowledge graph")
   .option("--non-interactive", "Skip prompts (requires --key)")
+  .option("--skip-graph", "Skip graph check/build (use only when Graphify cannot run here yet; run `vdiff graph init` after)")
   .option("--provider <name>", "anthropic or openai")
   .option("--key <apiKey>", "API key")
+  .addHelpText(
+    "after",
+    `
+Examples:
+  $ vdiff init --non-interactive --key "$ANTHROPIC_API_KEY"
+
+  If Graphify/Python is not installed in this environment yet, finish API setup only and build the graph later:
+  $ vdiff init --non-interactive --key "$ANTHROPIC_API_KEY" --skip-graph --provider anthropic
+  $ vdiff graph init
+
+The graph improves analysis; use --skip-graph only as a temporary escape hatch, not as the default flow.
+`,
+  )
   .action(
     async (opts: {
       nonInteractive?: boolean;
+      skipGraph?: boolean;
       provider?: string;
       key?: string;
     }) => {
@@ -256,65 +271,75 @@ export const initCommand = new Command("init")
           }
         }
 
-        const gitTop = getGitRepoRoot(root);
-        let graphRoot = gitTop ?? root;
+        let graphTelemetryFlag: "graph-skipped" | "graph-existing" | "graph-built" =
+          "graph-built";
 
-        if (interactive && gitTop && gitTop !== root) {
-          console.log();
-          console.log(chalk.dim("  Knowledge graph: which folder to index?"));
-          console.log(chalk.dim(`    Git repository root:  ${gitTop}`));
-          console.log(chalk.dim(`    Your shell is here:   ${root}`));
-          console.log();
-          const useWholeRepo = await confirm({
-            message:
-              "Index the whole repository for the graph? (Best for monorepos: impact spans packages.)",
-            default: true,
-          });
-          graphRoot = useWholeRepo ? gitTop : root;
+        if (opts.skipGraph) {
+          graphTelemetryFlag = "graph-skipped";
           console.log(
             chalk.dim(
-              `\n  Graph output: ${join(graphRoot, "graphify-out", "graph.json")}\n`
-            )
+              "  Skipped knowledge graph (--skip-graph). Run `vdiff graph init` when ready.\n",
+            ),
           );
-        } else if (!gitTop) {
-          console.log(
-            chalk.dim(
-              "\n  No git repository detected here - graph will use this folder only.\n"
-            )
-          );
-        }
-
-        const graphPath = getDefaultGraphFilePath(graphRoot);
-        const graphExisted = existsSync(graphPath);
-        if (graphExisted) {
-          console.log(`${chalk.green("✔")} Knowledge graph ${chalk.cyan("found")}`);
-          console.log(chalk.dim(`  ${graphPath}`));
-          console.log();
-        } else if (!checkGraphify()) {
-          printInstallGuide();
-          console.error(
-            chalk.red(
-              "\nInstall Graphify, then run `vdiff init` again (or `vdiff graph init`).\n"
-            )
-          );
-          process.exit(1);
-          return;
         } else {
-          const ok = await runGraphInit(".", { cwd: graphRoot });
-          if (!ok) {
+          const gitTop = getGitRepoRoot(root);
+          let graphRoot = gitTop ?? root;
+
+          if (interactive && gitTop && gitTop !== root) {
+            console.log();
+            console.log(chalk.dim("  Knowledge graph: which folder to index?"));
+            console.log(chalk.dim(`    Git repository root:  ${gitTop}`));
+            console.log(chalk.dim(`    Your shell is here:   ${root}`));
+            console.log();
+            const useWholeRepo = await confirm({
+              message:
+                "Index the whole repository for the graph? (Best for monorepos: impact spans packages.)",
+              default: true,
+            });
+            graphRoot = useWholeRepo ? gitTop : root;
+            console.log(
+              chalk.dim(
+                `\n  Graph output: ${join(graphRoot, "graphify-out", "graph.json")}\n`,
+              ),
+            );
+          } else if (!gitTop) {
+            console.log(
+              chalk.dim(
+                "\n  No git repository detected here - graph will use this folder only.\n",
+              ),
+            );
+          }
+
+          const graphPath = getDefaultGraphFilePath(graphRoot);
+          const graphExisted = existsSync(graphPath);
+          if (graphExisted) {
+            console.log(`${chalk.green("✔")} Knowledge graph ${chalk.cyan("found")}`);
+            console.log(chalk.dim(`  ${graphPath}`));
+            console.log();
+            graphTelemetryFlag = "graph-existing";
+          } else if (!checkGraphify()) {
+            printInstallGuide();
             console.error(
-              chalk.red(
-                "\nGraph init failed. Fix issues above, then run `vdiff graph init`.\n"
-              )
+              chalk.red("\nInstall Graphify, then run `vdiff init` again (or `vdiff graph init`).\n"),
             );
             process.exit(1);
             return;
+          } else {
+            const ok = await runGraphInit(".", { cwd: graphRoot });
+            if (!ok) {
+              console.error(
+                chalk.red("\nGraph init failed. Fix issues above, then run `vdiff graph init`.\n"),
+              );
+              process.exit(1);
+              return;
+            }
+            graphTelemetryFlag = "graph-built";
           }
         }
 
         console.log(
           chalk.bold.green("\n  Ready!") +
-            chalk.dim(" Run `vdiff` in a git repo to analyze changes.\n")
+            chalk.dim(" Run `vdiff` in a git repo to analyze changes.\n"),
         );
 
         const version =
@@ -327,7 +352,7 @@ export const initCommand = new Command("init")
           model: modelLow,
           flags: [
             interactive ? "interactive" : "non-interactive",
-            graphExisted ? "graph-existing" : "graph-built",
+            graphTelemetryFlag,
           ].join(","),
           exitCode: 0,
         }).catch(() => {});

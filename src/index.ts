@@ -16,6 +16,20 @@ import { metricsCommand } from "./commands/metrics.js";
 
 declare const VDIFF_VERSION: string;
 
+const ANALYZE_HELP_EXAMPLES = `
+Examples:
+  $ vdiff
+  $ vdiff --staged --format json --no-feedback
+  $ git diff main...HEAD | vdiff --stdin --format json --no-feedback
+  $ vdiff --dry-run --format json
+  $ vdiff --thinking-level high -s docs/spec.md
+
+Agents / CI (non-interactive):
+  Use --format json and --no-feedback. Set CI=1 or VDIFF_NON_INTERACTIVE=1 to skip the
+  post-run feedback prompt. Avoid bare "vdiff reviews" — use "reviews list" and "reviews show".
+  Longer guide: AGENTS.md (package root, or node_modules/@4bk/vdiff/AGENTS.md when installed).
+`;
+
 async function readStdin(): Promise<string> {
   const chunks: Buffer[] = [];
   for await (const chunk of process.stdin) {
@@ -32,7 +46,7 @@ async function main() {
     .description("vdiff - Verification layer for AI-generated code")
     .version(typeof VDIFF_VERSION !== "undefined" ? VDIFF_VERSION : "0.0.0-dev");
 
-  program
+  const analyzeCmd = program
     .command("analyze", { isDefault: true })
     .description("Analyze a git diff for risks and validation gaps")
     .option("--staged", "Analyze staged changes only")
@@ -54,6 +68,7 @@ async function main() {
     .option("--strict", "Exit non-zero on caution verdict (default: only on not_ready)")
     .option("--verify", "Cross-reference HIGH severity findings against source code (extra LLM call)")
     .option("--no-feedback", "Skip the feedback prompt after analysis")
+    .option("--dry-run", "Print plan for this diff (stats, model, cache) without calling an LLM")
     .option("--stdin", "Read diff from stdin")
     .action(async (options) => {
       try {
@@ -72,6 +87,27 @@ async function main() {
         process.exit(1);
       }
     });
+
+  analyzeCmd.addHelpText("after", ANALYZE_HELP_EXAMPLES);
+
+  program.addHelpText(
+    "after",
+    `
+Examples:
+  $ vdiff init --non-interactive --key "$ANTHROPIC_API_KEY"   # also builds graph when Graphify is installed
+  $ vdiff init ... --skip-graph                               # optional: defer graph if Graphify is not available yet
+  $ vdiff config list -g
+  $ vdiff reviews list && vdiff reviews show 0 --format json  # automation: avoid bare "reviews" (TTY menu)
+
+Agents / CI:
+  Use --format json, --no-feedback; set CI=1 or VDIFF_NON_INTERACTIVE=1 to skip the post-run feedback prompt.
+  Build the knowledge graph when you can (vdiff graph init); analysis is weaker without graph.json context.
+  Full automation guide: AGENTS.md next to this README in the package (or node_modules/@4bk/vdiff/).
+
+More:
+  Run vdiff <command> --help for Options and Examples on each command (analyze, reviews, init, …).
+`,
+  );
 
   program.addCommand(configCommand);
   program.addCommand(hookCommand);

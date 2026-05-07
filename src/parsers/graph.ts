@@ -47,7 +47,7 @@ export interface GraphContext {
   totalDependents: number;
 }
 
-function resolveGraphPath(config: VdiffConfig, cliPath?: string): string {
+export function resolveGraphPath(config: VdiffConfig, cliPath?: string): string {
   const raw = cliPath ?? config.analysis?.graphPath ?? DEFAULT_GRAPH_PATH;
   const resolved = resolve(process.cwd(), raw);
   if (!resolved.endsWith(".json")) {

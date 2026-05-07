@@ -20,4 +20,5 @@ export interface AnalyzeOptions {
   strict?: boolean;
   verify?: boolean;
   feedback?: boolean;
+  dryRun?: boolean;
 }

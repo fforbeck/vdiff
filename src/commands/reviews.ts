@@ -96,7 +96,7 @@ const showCommand = new Command("show")
   });
 
 export const reviewsCommand = new Command("reviews")
-  .description("Browse and view past review results")
+  .description("Browse past reviews (TTY menu). Scripts/agents: use `reviews list` and `reviews show`.")
   .option("--format <type>", "Output format: pretty (default), json, or markdown", "pretty")
   .option("-v, --verbose", "Show all severities and full reasoning")
   .addOption(new Option("--min <severity>", "Minimum severity to display").choices(["high", "medium", "low"]).default("low"))
@@ -148,7 +148,7 @@ function printReviewLine(entry: ResultEntry): void {
 }
 
 const listCommand = new Command("list")
-  .description("List all stored reviews")
+  .description("List stored reviews without prompts (preferred for CI/agents)")
   .action(() => {
     const entries = listResults();
     if (entries.length === 0) {
@@ -164,6 +164,18 @@ const listCommand = new Command("list")
     console.log(chalk.dim(`  ${entries.length} review(s). Use \`vdiff reviews show <index>\` to view one.`));
     console.log();
   });
+
+reviewsCommand.addHelpText(
+  "after",
+  `
+Non-interactive (terminals/agents/automation — no TTY picker):
+  $ vdiff reviews list
+  $ vdiff reviews show 0 --format json
+
+Interactive:
+  $ vdiff reviews        # menu when stdin is a TTY
+`,
+);
 
 reviewsCommand.addCommand(showCommand);
 reviewsCommand.addCommand(listCommand);
