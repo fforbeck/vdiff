@@ -77,6 +77,23 @@ describe("cachedOptionsMatch", () => {
     const options = { ...baseOptions, spec: ["spec.md"] };
     expect(cachedOptionsMatch(result, options)).toBe(false);
   });
+
+  it("returns false when spec path order differs (join order-sensitive)", () => {
+    const result = makeResult({ specPaths: ["b.md", "a.md"] });
+    const options = { ...baseOptions, spec: ["a.md", "b.md"] };
+    expect(cachedOptionsMatch(result, options)).toBe(false);
+  });
+
+  it("returns true when both omit thinkingLevel (defaults to low)", () => {
+    const result = makeResult({ thinkingLevel: undefined });
+    const options = { ...baseOptions, thinkingLevel: undefined };
+    expect(cachedOptionsMatch(result, options)).toBe(true);
+  });
+
+  it("returns true when cachedTimestamp is unparsable (skips freshness checks)", () => {
+    const result = makeResult({});
+    expect(cachedOptionsMatch(result, baseOptions, "bad-timestamp")).toBe(true);
+  });
 });
 
 describe("formatCacheAge", () => {
