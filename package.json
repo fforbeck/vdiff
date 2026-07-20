@@ -7,8 +7,18 @@
   "bin": {
     "vdiff": "./dist/index.cjs"
   },
+  "exports": {
+    ".": "./dist/index.cjs",
+    "./core": {
+      "import": "./dist/core.js",
+      "types": "./dist/core.d.ts",
+      "default": "./dist/core.js"
+    }
+  },
   "files": [
     "dist/index.cjs",
+    "dist/core.js",
+    "dist/core.d.ts",
     "README.md",
     "AGENTS.md",
     "LICENSE",

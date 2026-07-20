@@ -47,9 +47,7 @@ See also `vdiff models` for curated default/high models per provider.
 Coding agents, CI, and scripts should use **flags only** (no interactive menus), **JSON output**, and **`--no-feedback`**. Set **`CI=1`** or **`VDIFF_NON_INTERACTIVE=1`** to skip the optional post-run feedback prompt in TTY environments.
 
 - **Stored reviews:** use `vdiff reviews list` and `vdiff reviews show <index> --format json` — not bare `vdiff reviews` (that opens a TTY picker).
-- **Graph:** prefer `vdiff graph init` when Graphify is available; `--skip-graph` on `init` is only for environments where Graphify cannot run yet.
-
-**Longer reference:** [AGENTS.md](./AGENTS.md) in this package (published on npm as `@4bk/vdiff`). Shorter hints also appear in **`vdiff --help`** and **`vdiff analyze --help`**.
+- **GitHub:** this repository includes an optional **approval-gated PR workflow** (`.github/workflows/vdiff-pr.yml`). Setup: [.github/docs/vdiff-workflow.md](.github/docs/vdiff-workflow.md). [AGENTS.md](./AGENTS.md) in this package (published on npm as `@4bk/vdiff`). Shorter hints also appear in **`vdiff --help`** and **`vdiff analyze --help`**.
 
 ## Configuration
 

@@ -1,0 +1,251 @@
+# vdiff PR review — builds this package and runs analyze ; LLM + secrets after approving Environment "vdiff".
+# Setup when this folder is repo root (npm package repo): `.github/docs/vdiff-workflow.md`
+
+name: PR — vdiff
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches:
+      - main
+
+concurrency:
+  group: vdiff-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  vdiff:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: vdiff
+
+    env:
+      CI: '1'
+      VDIFF_NON_INTERACTIVE: '1'
+
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - name: Fetch base branch for merge-base
+        run: git fetch origin ${{ github.base_ref }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install deps and build
+        run: pnpm install --frozen-lockfile && pnpm run build
+
+      - name: Configure vdiff for CI
+        env:
+          ANTHROPIC_API_KEY_SECRET: ${{ secrets.VDIFF_ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY_SECRET: ${{ secrets.VDIFF_OPENAI_API_KEY }}
+          PROVIDER_RAW: ${{ vars.VDIFF_LLM_PROVIDER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          provider="${PROVIDER_RAW:-anthropic}"
+          provider="$(echo "$provider" | tr '[:upper:]' '[:lower:]')"
+          case "$provider" in
+            anthropic)
+              key="${ANTHROPIC_API_KEY_SECRET:-}"
+              if [[ -z "$key" ]]; then
+                echo "Missing secret VDIFF_ANTHROPIC_API_KEY on environment 'vdiff'." >&2
+                exit 1
+              fi
+              ;;
+            openai)
+              key="${OPENAI_API_KEY_SECRET:-}"
+              if [[ -z "$key" ]]; then
+                echo "Missing secret VDIFF_OPENAI_API_KEY on environment 'vdiff'." >&2
+                exit 1
+              fi
+              ;;
+            *)
+              echo "VDIFF_LLM_PROVIDER must be 'anthropic' or 'openai' (repository variable)." >&2
+              exit 1
+              ;;
+          esac
+
+          mkdir -p .vdiff-ci
+
+          node dist/index.cjs config set --global llm.provider "$provider"
+          node dist/index.cjs config set --global llm.apiKey "$key"
+          node dist/index.cjs config set --global analytics.enabled false || true
+
+      - name: Run vdiff vs base branch
+        id: analyze
+        shell: bash
+        run: |
+          set +e
+          mkdir -p .vdiff-ci
+          # shellcheck disable=SC2086
+          node dist/index.cjs \
+            --base "origin/${{ github.base_ref }}" \
+            --format json \
+            --no-feedback \
+            --no-graph \
+            ${{ vars.VDIFF_EXTRA_ARGS }} \
+            > .vdiff-ci/report.json 2> .vdiff-ci/stderr.txt
+          code=$?
+          set -e
+          echo "$code" > .vdiff-ci/exit-code.txt
+
+      - name: Comment on PR with vdiff report
+        uses: actions/github-script@v7
+        env:
+          VDIFF_CI_FAIL_ON_NOT_READY: ${{ vars.VDIFF_CI_FAIL_ON_NOT_READY }}
+          VDIFF_CI_STRICT: ${{ vars.VDIFF_CI_STRICT }}
+        with:
+          script: |
+            const fs = require("fs");
+            const marker = "<!-- vdiff-report-v1 -->";
+
+            const runUrl = `${context.server_url}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const prNumber = context.payload.pull_request?.number ?? context.issue?.number;
+
+            function wrap(md) {
+              return marker + "\n\n" + md;
+            }
+
+            let report;
+            try {
+              const raw = fs.readFileSync(".vdiff-ci/report.json", "utf8");
+              report = JSON.parse(raw);
+            } catch (e) {
+              let stderr = "";
+              try {
+                stderr = fs.readFileSync(".vdiff-ci/stderr.txt", "utf8");
+              } catch (_) {}
+              let exitCode = "?";
+              try {
+                exitCode = fs.readFileSync(".vdiff-ci/exit-code.txt", "utf8").trim();
+              } catch (_) {}
+
+              const body = wrap(
+                `### vdiff — run failed (${exitCode})\n\n` +
+                `Could not load JSON output. See [workflow run logs](${runUrl}).\n\n` +
+                `<details><summary>stderr</summary>\n\n\`\`\`text\n` +
+                (stderr || "(empty)").slice(0, 30000) +
+                `\n\`\`\`\n</details>`,
+              );
+
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: prNumber,
+                body,
+              });
+
+              core.setFailed("vdiff did not emit valid JSON");
+              return;
+            }
+
+            let exitCode = "0";
+            try {
+              exitCode = fs.readFileSync(".vdiff-ci/exit-code.txt", "utf8").trim();
+            } catch (_) {}
+
+            const verdict = report.verdict?.mergeReady ?? "(unknown)";
+            const risk = report.verdict?.riskScore;
+            const riskLine = typeof risk === "number" ? `**Risk score:** ${risk}\n\n` : "";
+            const summary =
+              typeof report.summary?.description === "string"
+                ? report.summary.description.trim()
+                : "(no summary)";
+
+            const inf = Array.isArray(report.inferences) ? report.inferences : [];
+            const high = inf.filter((i) => i.severity === "high").length;
+            const medium = inf.filter((i) => i.severity === "medium").length;
+            const low = inf.filter((i) => i.severity === "low").length;
+
+            const infLines =
+              inf.length === 0
+                ? "_No structured inferences returned._\n"
+                : inf.slice(0, 15).map((i) => {
+                    const lines = Array.isArray(i.lines) ? i.lines.join("-") : "";
+                    const where = `${i.file || ""}${lines ? ` (${lines})` : ""}`;
+                    return `- **[${i.severity}]** ${where} — ${i.claim || ""}`;
+                  }).join("\n") +
+                  (inf.length > 15 ? `\n- _…and ${inf.length - 15} more_\n` : "\n");
+
+            const body = wrap(
+              `### vdiff report\n\n` +
+              `**Verdict:** \`${String(verdict)}\` · process exit ${exitCode}\n\n` +
+              riskLine +
+              `**Diff summary:** ${summary.replace(/\r?\n/g, " ")}\n\n` +
+              `**Findings:** high ${high} · medium ${medium} · low ${low}\n\n` +
+              `<details><summary>Inferences</summary>\n\n` +
+              `${infLines}` +
+              `</details>\n\n` +
+              `[Workflow run logs](${runUrl})`,
+            );
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: prNumber,
+              per_page: 100,
+            });
+
+            const existing = comments.find((c) =>
+              typeof c.body === "string" && c.body.includes(marker),
+            );
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: prNumber,
+                body,
+              });
+            }
+
+            const failNotReady =
+              (process.env.VDIFF_CI_FAIL_ON_NOT_READY ?? "").trim().toLowerCase() === "true";
+            const failStrict =
+              (process.env.VDIFF_CI_STRICT ?? "").trim().toLowerCase() === "true";
+
+            const codeNum = Number.parseInt(String(exitCode), 10);
+            const exitNonZero = Number.isFinite(codeNum) && codeNum !== 0;
+
+            let shouldFail = false;
+            let reason = "";
+            if (failNotReady && verdict === "not_ready") {
+              shouldFail = true;
+              reason = "verdict not_ready (VDIFF_CI_FAIL_ON_NOT_READY)";
+            } else if (failStrict && verdict === "caution") {
+              shouldFail = true;
+              reason = "verdict caution (VDIFF_CI_STRICT)";
+            } else if (failNotReady && exitNonZero) {
+              shouldFail = true;
+              reason = `vdiff exit ${exitCode} (VDIFF_CI_FAIL_ON_NOT_READY)`;
+            }
+
+            if (shouldFail) {
+              core.setFailed(reason);
+            }

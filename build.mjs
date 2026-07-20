@@ -15,15 +15,13 @@ if (existsSync(".env")) {
 }
 
 const pkg = JSON.parse(readFileSync("package.json", "utf-8"));
-const OUTPUT = "dist/index.cjs";
+const CLI_OUTPUT = "dist/index.cjs";
+const CORE_OUTPUT = "dist/core.js";
 
-await build({
-  entryPoints: ["src/index.ts"],
+const commonOptions = {
   bundle: true,
   platform: "node",
   target: "node18",
-  format: "cjs",
-  outfile: OUTPUT,
   minify: true,
   treeShaking: true,
   external: ["web-tree-sitter", "tree-sitter-wasms"],
@@ -32,9 +30,27 @@ await build({
     VDIFF_API_BASE_URL: JSON.stringify(process.env.VDIFF_API_BASE_URL || "https://vdiff.app"),
     VDIFF_VERSION: JSON.stringify(pkg.version),
   },
+};
+
+// Build CLI binary (CJS for hashbang compatibility)
+await build({
+  ...commonOptions,
+  entryPoints: ["src/index.ts"],
+  format: "cjs",
+  outfile: CLI_OUTPUT,
 });
 
-chmodSync(OUTPUT, 0o755);
+chmodSync(CLI_OUTPUT, 0o755);
 
-const sizeKB = (readFileSync(OUTPUT).length / 1024).toFixed(0);
-console.log(`[build] done → ${OUTPUT} (${sizeKB} KB)`);
+// Build core library (ESM for modern imports)
+await build({
+  ...commonOptions,
+  entryPoints: ["src/core/index.ts"],
+  format: "esm",
+  outfile: CORE_OUTPUT,
+});
+
+const cliSizeKB = (readFileSync(CLI_OUTPUT).length / 1024).toFixed(0);
+const coreSizeKB = (readFileSync(CORE_OUTPUT).length / 1024).toFixed(0);
+console.log(`[build] done → ${CLI_OUTPUT} (${cliSizeKB} KB)`);
+console.log(`[build] done → ${CORE_OUTPUT} (${coreSizeKB} KB)`);
