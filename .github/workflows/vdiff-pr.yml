@@ -109,7 +109,7 @@ jobs:
           echo "$code" > .vdiff-ci/exit-code.txt
 
       - name: Comment on PR with vdiff report
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         env:
           VDIFF_CI_FAIL_ON_NOT_READY: ${{ vars.VDIFF_CI_FAIL_ON_NOT_READY }}
           VDIFF_CI_STRICT: ${{ vars.VDIFF_CI_STRICT }}
